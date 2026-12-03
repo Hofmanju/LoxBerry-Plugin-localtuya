@@ -1,0 +1,13 @@
+{
+  "mqtt": {
+    "host": "",
+    "port": 1883,
+    "user": "",
+    "pass": "",
+    "basetopic": "localtuya"
+  },
+  "poll_interval": 10,
+  "offline_secs": 60,
+  "devices": [],
+  "gw_fields": []
+}

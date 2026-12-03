@@ -1,0 +1,31 @@
+#!/bin/bash
+# Waechter (alle 5 Minuten, von LoxBerry per Cron gestartet): startet den Dienst neu, wenn er nicht laeuft
+# oder seine Status-Datei seit mehr als 120 s nicht mehr aktualisiert wurde (Dienst haengt).
+# Ein zweiter Start schadet nicht: der Dienst laeuft dank Sperrdatei immer nur einmal.
+LBHOME=REPLACELBHOMEDIR
+case "$LBHOME" in REPLACE*) LBHOME="${LBHOMEDIR:-$(cd "$(dirname "$(readlink -f "$0")")/../../.." && pwd)}";; esac
+PLUGIN=localtuya
+PY=$LBHOME/bin/plugins/$PLUGIN/localtuya.py
+DATA=$LBHOME/data/plugins/$PLUGIN
+LOG=$LBHOME/log/plugins/$PLUGIN
+[ -f "$PY" ] || exit 0
+[ -f "$DATA/upgrade.flag" ] && exit 0   # Update/Deinstallation laeuft
+STALE=${LT_WATCH_STALE:-120}
+now=$(date +%s)
+upd=$(python3 -c "import json,sys;print(int(json.load(open(sys.argv[1])).get('updated',0)))" "$DATA/status.json" 2>/dev/null || echo 0)
+pids=$(pgrep -f "$PY daemon")
+if [ -n "$pids" ] && [ $((now - upd)) -lt $STALE ]; then
+    exit 0
+fi
+mkdir -p "$LOG"
+stamp=$(date '+%Y-%m-%d %H:%M:%S')
+if [ -n "$pids" ]; then
+    echo "$stamp <ERROR> Waechter: Dienst reagiert seit $((now - upd)) s nicht (PID $pids) - wird neu gestartet" >> "$LOG/localtuya.log"
+    kill -USR1 $pids 2>/dev/null; sleep 1   # Thread-Uebersicht ins Log, falls der Dienst noch kann
+    pkill -TERM -f "$PY daemon"; sleep 3; pkill -KILL -f "$PY daemon" 2>/dev/null
+else
+    echo "$stamp <ERROR> Waechter: Dienst laeuft nicht - wird gestartet" >> "$LOG/localtuya.log"
+fi
+CMD="setsid nohup python3 $PY daemon >> $LOG/daemon.log 2>&1 &"
+if [ "$(id -u)" = "0" ] && id loxberry >/dev/null 2>&1; then su loxberry -c "$CMD"; else eval "$CMD"; fi
+exit 0

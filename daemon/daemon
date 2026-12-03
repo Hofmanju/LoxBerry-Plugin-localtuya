@@ -1,0 +1,15 @@
+#!/bin/bash
+# Wird von LoxBerry beim Boot als root ausgefuehrt. Startet den Dienst als User loxberry.
+# (REPLACE...-Platzhalter ersetzt der LoxBerry-Installer.)
+LBHOME=REPLACELBHOMEDIR
+PLUGIN=REPLACELBPPLUGINDIR
+PDIR=$LBHOME/bin/plugins/$PLUGIN
+LOG=$LBHOME/log/plugins/$PLUGIN
+DATA=$LBHOME/data/plugins/$PLUGIN
+mkdir -p "$LOG" "$DATA"
+chown -R loxberry:loxberry "$LOG" "$DATA"
+rm -f "$DATA/upgrade.flag"
+pkill -f "$PDIR/localtuya.py daemon" 2>/dev/null
+sleep 1
+su loxberry -c "setsid nohup python3 $PDIR/localtuya.py daemon >> $LOG/daemon.log 2>&1 &"
+exit 0
