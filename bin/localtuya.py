@@ -64,7 +64,7 @@ STAT_FIELDS = tuple(f"{k}_{w[0]}" for w in STAT_WINDOWS for k in ("avg_power", "
 GW_FIELDS = ("switch", "power", "voltage", "current", "energy", "online", "power_min", "power_max",
              "energy_mode") + STAT_FIELDS
 STATE_HOLD_SECS = 20.0  # so lange nach dem Schalten abweichende Zustandstelegramme ignoriert werden
-VERSION = "0.4.1"      # wird beim Bauen aus plugin.cfg uebernommen
+VERSION = "0.4.2"      # wird beim Bauen aus plugin.cfg uebernommen
 READY_AFTER_SECS = 10.0  # so lange nach dem Start bleibt das Schalten gesperrt (Dienst noch nicht stabil)
 ENERGY_ON_AFTER_SECS = 20.0  # Energiemessung: so lange muss eine ausgeschaltete Dose online sein, bis sie eingeschaltet wird
 STALE_FIELDS = GW_FIELDS + ("state", "json")  # alles, was der Dienst selbst publiziert
@@ -1076,12 +1076,13 @@ class Daemon:
             s["updated"] = now
         self.dirty = True
         if transient:
-            log.info("%s: keine Antwort (%d. Versuch in Folge, Zustand bleibt): %s", name, fails, err)
+            log.debug("%s: keine Antwort (%d. Versuch in Folge, Zustand bleibt): %s", name, fails, err)
             return
         if st is not None and not was_online:
             log.log(OK, "%s: online", name)
         if st is None and (was_online or old_err != err):
-            log.warning("%s: offline nach %d Abfragen ohne Antwort (%s) - online=0", name, self.fails.get(name, 0), err)
+            # nicht erreichbar (z. B. ausgesteckt) ist ein Zustand, kein Fehler
+            log.info("%s: nicht erreichbar nach %d Abfragen ohne Antwort (%s) - online=0", name, self.fails.get(name, 0), err)
         self.publish_device(name)
 
     def check_energy_mode(self, now):
@@ -1510,11 +1511,26 @@ def acquire_lock():
 
 
 def other_daemon_pids():
-    """PIDs weiterer Dienstprozesse dieses Skripts (z. B. eine alte Version ohne Sperre)."""
-    pat = SCRIPT.replace(".", "[.]") + " daemon"
+    """PIDs weiterer Dienstprozesse - auch aus anderen Plugin-Ordnern (z. B. Reste einer parallelen
+    Installation wie bin/plugins/localtuya_1db). Es darf nur EIN Dienst laufen: die Dosen erlauben nur
+    eine lokale Verbindung."""
+    pat = re.escape(f"{LBHOME}/bin/plugins/") + r"[^/ ]+/localtuya[.]py daemon"
     r = subprocess.run(["pgrep", "-f", "--", pat], capture_output=True, text=True)
     own = {os.getpid(), os.getppid()}
     return [int(p) for p in r.stdout.split() if p.isdigit() and int(p) not in own]
+
+
+def foreign_cmdline(pid):
+    """Befehlszeile eines Prozesses, wenn er ein Local-Tuya-Dienst aus einem ANDEREN Ordner ist, sonst ''."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            args = [a.decode(errors="ignore") for a in f.read().split(b"\0") if a]
+    except OSError:
+        return ""
+    for a in args:
+        if a.endswith("/localtuya.py") and os.path.abspath(a) != SCRIPT:
+            return " ".join(args)
+    return ""
 
 
 def stop_other_daemons():
@@ -1587,6 +1603,19 @@ def main():
     if action == "daemon":
         setup_logging(True)
         lock = acquire_lock()
+        if lock is None:
+            # Haelt ein Dienst aus einem anderen Plugin-Ordner die Sperre (Rest einer parallelen Installation,
+            # meist eine alte Version), wird er beendet und dieser Dienst uebernimmt.
+            holder = read_pid()
+            cmd = foreign_cmdline(holder) if holder else ""
+            if cmd:
+                log.warning("Fremder Dienst haelt die Sperre (PID %d: %s) - wird beendet", holder, cmd)
+                stop_other_daemons()
+                for _ in range(20):
+                    lock = acquire_lock()
+                    if lock is not None:
+                        break
+                    time.sleep(0.5)
         if lock is None:
             log.warning("Dienst laeuft bereits (PID %s) - zweiter Start beendet (PID %d)", read_pid() or "?", os.getpid())
             return 0

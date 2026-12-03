@@ -321,15 +321,20 @@ LBWeb::lbheader("Local Tuya", "", "");
         (d.stats_since ? " Statistik seit " + when(d.stats_since) + "." : ""));
       c.appendChild(sl);
     }
-    if (d.error) c.appendChild(el("div", "err", d.error));
+    // Nicht erreichbar (z. B. ausgesteckt) ist ein Zustand, kein Fehler: neutral anzeigen, Fehlertext nur als Tooltip
+    if (!d.online && d.offline_since) {
+      var offl = el("div", "meta", "Nicht erreichbar seit " + when(d.offline_since) + " (" + ago(d.offline_since) + ") – ausgesteckt oder ausgeschaltet?");
+      if (d.error) offl.title = d.error;
+      c.appendChild(offl);
+    } else if (d.error && d.online) c.appendChild(el("div", "err", d.error));
+    else if (d.error && !d.online) { var wt = el("div", "meta", "Noch keine Antwort"); wt.title = d.error; c.appendChild(wt); }
     var ce = cmdErr[d.name];
     if (ce && Date.now() < ce.until && ce.text !== d.error) c.appendChild(el("div", "err", "Befehl: " + ce.text));
-    if (!d.online && d.offline_since) c.appendChild(el("div", "err", "Offline seit " + when(d.offline_since) + " (" + ago(d.offline_since) + "). Antwortet die Dose auch nach dem Aus- und Einstecken nicht, IP-Adresse im Router prüfen."));
     // laufende Aktion, die auffaellig lange dauert (Watchdog greift nach 90 s ein)
     if (d.busy && d.busy.secs >= 15) c.appendChild(el("div", "err", d.busy.what + " läuft seit " + Math.round(d.busy.secs) + " s"));
     // einzelne Abfrage ohne Antwort: Dose gilt weiter als online (erst nach mehreren Aussetzern offline)
     if (d.online && d.poll_error) c.appendChild(el("div", "meta", "Letzte Abfrage ohne Antwort: " + d.poll_error));
-    if (d.fail_count) c.appendChild(el("div", "meta", "Abfragen ohne Antwort seit Dienststart: " + d.fail_count));
+    if (d.fail_count && d.online) c.appendChild(el("div", "meta", "Abfragen ohne Antwort seit Dienststart: " + d.fail_count));
     c.appendChild(el("div", "meta", (d.online ? "online" : "offline") + " · " + (d.ip || "IP automatisch") + " · zuletzt " + ago(d.last_seen)));
     var rs = el("button", "link", "Energiezähler zurücksetzen"); rs.setAttribute("data-role", "none");
     rs.onclick = function () { if (confirm("Energiezähler von " + d.name + " auf 0 setzen?")) call(d.name, "reset_energy"); };
@@ -384,8 +389,8 @@ LBWeb::lbheader("Local Tuya", "", "");
       else if (g.version && !g.topics) bar.appendChild(pill("MQTT Gateway: keine Werte ausgewählt (Einstellungen)", "warn"));
       else if (g.version) bar.appendChild(pill("MQTT Gateway v" + g.version + ": " + g.topics + " Topics angemeldet", "ok"));
     }
-    var tot = 0, on = 0; devs.forEach(function (d) { if (typeof d.power === "number") tot += d.power; if (d.state === "ON") on++; });
-    if (devs.length) bar.appendChild(pill(on + " von " + devs.length + " an · gesamt " + num(tot, 1) + " W"));
+    var tot = 0, on = 0, reach = 0; devs.forEach(function (d) { if (!d.online) return; reach++; if (typeof d.power === "number") tot += d.power; if (d.state === "ON") on++; });
+    if (devs.length) bar.appendChild(pill(on + " von " + devs.length + " an" + (reach < devs.length ? " · " + (devs.length - reach) + " nicht erreichbar" : "") + " · gesamt " + num(tot, 1) + " W"));
     var grid = $("grid"); grid.textContent = "";
     devs.forEach(function (d) { grid.appendChild(card(d)); });
     $("empty").style.display = devs.length ? "none" : "";

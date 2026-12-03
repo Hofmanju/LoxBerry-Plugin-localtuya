@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.4.2 – 03.12.2026
+- Nicht erreichbare Steckdosen (z. B. ausgesteckt) werden als Zustand angezeigt, nicht mehr als roter Fehler. Die Statuszeile zählt sie („2 nicht erreichbar“), das Log führt sie als Info.
+- Behoben: Lief noch ein Dienst aus einem anderen Plugin-Ordner (Rest einer parallelen Installation, z. B. `localtuya_1db`), konnte die neue Version nicht starten und „Speichern“ startete nur den alten Dienst neu. Der Dienst beendet solche Reste jetzt beim Start.
+
 ## 0.4.1 – 03.12.2026
 - Behoben: Lag das Plugin nicht im Ordner `localtuya` (z. B. `localtuya01`, wenn LoxBerry es parallel zu einer älteren Installation angelegt hat), las der Dienst Konfiguration und Daten aus dem falschen Ordner und meldete „keine Steckdosen“. Dienst, Watchdog und Hilfeseite ermitteln den Plugin-Ordner jetzt selbst.
 
