@@ -8,6 +8,8 @@ Aufrufe:
   localtuya.py status <name>       Direktabfrage (oeffnet eine 2. Verbindung zur Dose!)
   localtuya.py on|off|toggle <name>
 
+Befehle per MQTT (<basis>/<name>/cmd) oder control.php: on, off, toggle, reset_energy, reset_power, reset_stats
+
 Diagnose: kill -USR1 <PID> schreibt alle Threads mit Stacktrace ins Log (und nach threads.log).
 """
 import collections
@@ -41,6 +43,7 @@ PLUGINDB = f"{LBHOME}/data/system/plugindatabase.json"
 STATUS = f"{DATADIR}/status.json"
 ENERGY = f"{DATADIR}/energy.json"
 POWERSTATS = f"{DATADIR}/powerstats.json"
+STATS = f"{DATADIR}/stats.json"
 WATCHDOG = f"{DATADIR}/watchdog.json"
 CMDDIR = f"{DATADIR}/cmd"
 PIDFILE = f"{DATADIR}/daemon.pid"
@@ -50,13 +53,18 @@ SCRIPT = os.path.abspath(__file__)
 # Standard-DPS der Ledvance/Tuya-Steckdosen mit Messung
 DPS_DEFAULT = {"dps_switch": 1, "dps_current": 18, "dps_power": 19, "dps_voltage": 20}
 # Topics, die ans Gateway gemeldet werden (Gateway v2 kennt keine Wildcards)
-GW_FIELDS = ("switch", "power", "voltage", "current", "energy", "online", "power_min", "power_max", "energy_mode")
+# Verbrauchsstatistik je Steckdose: gleitende Zeitraeume (Kuerzel, Sekunden, Bezeichnung)
+STAT_WINDOWS = (("h", 3600, "Stunde"), ("d", 86400, "Tag"), ("w", 7 * 86400, "Woche"), ("m", 30 * 86400, "Monat"))
+# je Zeitraum: mittlere Leistung (W), Energie im Zeitraum (kWh), Einschaltdauer (%)
+STAT_FIELDS = tuple(f"{k}_{w[0]}" for w in STAT_WINDOWS for k in ("avg_power", "energy", "on"))
+GW_FIELDS = ("switch", "power", "voltage", "current", "energy", "online", "power_min", "power_max",
+             "energy_mode") + STAT_FIELDS
 STATE_HOLD_SECS = 20.0  # so lange nach dem Schalten abweichende Zustandstelegramme ignoriert werden
-VERSION = "0.3.10"      # wird beim Bauen aus plugin.cfg uebernommen
+VERSION = "0.4.0"      # wird beim Bauen aus plugin.cfg uebernommen
 READY_AFTER_SECS = 10.0  # so lange nach dem Start bleibt das Schalten gesperrt (Dienst noch nicht stabil)
 ENERGY_ON_AFTER_SECS = 20.0  # Energiemessung: so lange muss eine ausgeschaltete Dose online sein, bis sie eingeschaltet wird
 STALE_FIELDS = GW_FIELDS + ("state", "json")  # alles, was der Dienst selbst publiziert
-NO_READY_CMDS = ("reset_energy", "reset_power")  # Befehle ohne Schalten: auch waehrend der Startsperre erlaubt
+NO_READY_CMDS = ("reset_energy", "reset_power", "reset_stats")  # Befehle ohne Schalten: auch waehrend der Startsperre erlaubt
 LOGLEVEL_CHECK_SECS = 30.0  # so oft wird das Loglevel aus der LoxBerry-Pluginverwaltung neu gelesen
 # Offline erst, wenn so viele Abfragen in Folge fehlgeschlagen sind UND die letzte Antwort so lange her ist.
 # Die Dosen erlauben nur eine lokale Verbindung; einzelne Abfragen scheitern daher gelegentlich (App/Cloud
@@ -66,7 +74,8 @@ OFFLINE_AFTER_SECS = 60.0  # Standard, einstellbar ("offline_secs" in der Konfig
 POLL_RETRY_SECS = 1.0      # schlaegt eine Abfrage fehl, wird nach dieser Pause einmal sofort nachgefragt
 # Mindestaenderung gegenueber dem zuletzt GESENDETEN Wert, ab der per MQTT neu gesendet wird
 # (Energie in kWh: 0,5 Wh). Wechsel von/auf 0 werden immer gesendet (z. B. Ausschalten).
-DEADBAND = {"power": 1.0, "energy": 0.0005, "voltage": 0.1, "current": 0.01}
+DEADBAND = {"power": 1.0, "energy": 0.0005, "voltage": 0.1, "current": 0.01,
+            "avg_power": 0.5, "energy_p": 0.001, "on": 0.5}
 
 # ---- Robustheit (ab 0.3.10)
 SOCKET_DEFAULT_TIMEOUT = 20.0  # Sicherheitsnetz: kein Socket-Aufruf ohne Zeitgrenze kann ewig blockieren
@@ -445,7 +454,8 @@ def set_state(d, cmd):
 def norm_cmd(raw):
     raw = (raw or "").strip().lower()
     return {"1": "on", "true": "on", "on": "on", "0": "off", "false": "off", "off": "off",
-            "toggle": "toggle", "reset_energy": "reset_energy", "reset_power": "reset_power"}.get(raw)
+            "toggle": "toggle", "reset_energy": "reset_energy", "reset_power": "reset_power",
+            "reset_stats": "reset_stats"}.get(raw)
 
 
 def update_power_stats(stats, power, now):
@@ -460,6 +470,78 @@ def update_power_stats(stats, power, now):
         changed = True
     stats.setdefault("since", now)
     return changed
+
+
+# ------------------------------------------------------------- Verbrauchsstatistik
+# Je Steckdose zwei Ringpuffer: Minuten (fuer die letzte Stunde) und Stunden (fuer 24 h, 7 und 30 Tage).
+# Ein Eintrag: [Energie Wh, Sekunden eingeschaltet, Sekunden beobachtet]. Nur beobachtete Zeit zaehlt:
+# ist eine Dose offline, verfaelscht das weder die mittlere Leistung noch die Einschaltdauer.
+STAT_MAX_SECS = STAT_WINDOWS[-1][1] + 3600
+
+
+def stats_new(now):
+    return {"min": {}, "hour": {}, "since": now}
+
+
+def stats_add(st, now, wh, on_secs, obs_secs):
+    """Verbuchte Zeitspanne (endet bei `now`) in den Minuten- und Stundenpuffer eintragen."""
+    for key, size in (("min", 60), ("hour", 3600)):
+        b = st[key].setdefault(int(now // size) * size, [0.0, 0.0, 0.0])
+        b[0] += wh
+        b[1] += on_secs
+        b[2] += obs_secs
+    st.setdefault("since", now)
+
+
+def stats_prune(st, now):
+    st["min"] = {t: v for t, v in st["min"].items() if t > now - 3600 - 60}
+    st["hour"] = {t: v for t, v in st["hour"].items() if t > now - STAT_MAX_SECS}
+
+
+def stats_summary(st, now):
+    """Je Zeitraum: mittlere Leistung (W), Energie (kWh), Einschaltdauer (%), beobachtete Zeit (s).
+    Die Stunde kommt aus den Minutenwerten, alles andere aus den Stundenwerten (die laufende Stunde zaehlt mit)."""
+    out = {}
+    for k, secs, _label in STAT_WINDOWS:
+        if k == "h":
+            items = [v for t, v in st.get("min", {}).items() if t > now - secs]
+        else:
+            items = [v for t, v in st.get("hour", {}).items() if t > now - secs]
+        wh = sum(v[0] for v in items)
+        on = sum(v[1] for v in items)
+        obs = sum(v[2] for v in items)
+        if obs <= 0:
+            out[k] = {"avg_power": None, "energy": None, "on": None, "secs": 0}
+        else:
+            out[k] = {"avg_power": round(wh * 3600.0 / obs, 1), "energy": round(wh / 1000.0, 3),
+                      "on": round(min(100.0, on * 100.0 / obs), 1), "secs": int(obs)}
+    return out
+
+
+def stats_load(raw, now):
+    """stats.json -> interne Form (Zeitstempel als int)."""
+    st = stats_new(now)
+    if not isinstance(raw, dict):
+        return st
+    for key in ("min", "hour"):
+        for row in raw.get(key) or []:
+            try:
+                t, wh, on, obs = int(row[0]), float(row[1]), float(row[2]), float(row[3])
+            except (TypeError, ValueError, IndexError):
+                continue
+            st[key][t] = [wh, on, obs]
+    try:
+        st["since"] = float(raw.get("since") or now)
+    except (TypeError, ValueError):
+        pass
+    stats_prune(st, now)
+    return st
+
+
+def stats_dump(st):
+    return {"since": st.get("since"),
+            "min": [[t] + [round(x, 4) for x in v] for t, v in sorted(st["min"].items())],
+            "hour": [[t] + [round(x, 4) for x in v] for t, v in sorted(st["hour"].items())]}
 
 
 def within_deadband(old, new, band):
@@ -612,6 +694,10 @@ class Daemon:
         ps = read_json(POWERSTATS, {})
         self.pstats = {n: dict(ps[n]) if isinstance(ps.get(n), dict) else {} for n in self.devs}
         self.pstats_dirty = False
+        # Verbrauchsstatistik je Steckdose (bleibt ueber Neustarts und Updates erhalten, Reset per reset_stats)
+        raw = read_json(STATS, {})
+        t0 = time.time()
+        self.ustats = {n: stats_load(raw.get(n) if isinstance(raw, dict) else None, t0) for n in self.devs}
         self.workers = {}
         self.running = True
         self.client = None
@@ -833,6 +919,7 @@ class Daemon:
             s = dict(self.state[name])
             ps = dict(self.pstats.get(name) or {})
             energy = self.energy.get(name)
+            us = stats_summary(self.ustats[name], time.time()) if name in self.ustats else {}
         b = f"{self.base}/{name}"
         sent = [self.pub(f"{b}/online", "1" if s.get("online") else "0")]
         if s.get("state"):
@@ -847,6 +934,13 @@ class Daemon:
             # nach einem Reset (noch kein Messwert) das alte retained Topic leeren
             sent.append(self.pub(f"{b}/power_{k}", ps[k] if k in ps else ""))
         sent.append(self.pub(f"{b}/energy_mode", "1" if s.get("energy_mode") else "0"))
+        for k, v in us.items():
+            # Statistik: noch keine beobachtete Zeit -> nichts senden
+            for field, band in (("avg_power", DEADBAND["avg_power"]), ("energy", DEADBAND["energy_p"]),
+                                ("on", DEADBAND["on"])):
+                if v.get(field) is not None:
+                    self.pub(f"{b}/{field}_{k}", v[field], band)
+        s["stats"] = us
         # JSON (mit Zeitstempeln) nur, wenn sich auch ein Einzelwert geaendert hat
         if any(sent) or f"{b}/json" not in self.sent:
             with self.plock:
@@ -856,6 +950,8 @@ class Daemon:
     @staticmethod
     def _json_state(s, ps):
         out = {k: v for k, v in s.items() if k not in ("dps", "cmd_ack", "blocked_id")}
+        if "stats" in out:  # kompakt: je Zeitraum nur die drei Kennzahlen
+            out["stats"] = {k: {f: v.get(f) for f in ("avg_power", "energy", "on")} for k, v in out["stats"].items()}
         if "min" in ps:
             out["power_min"], out["power_max"] = ps["min"], ps["max"]
         return out
@@ -940,7 +1036,10 @@ class Daemon:
                     # Energie (kWh) selbst aus der Leistung aufsummieren
                     e = self.energy.get(name, 0.0)
                     if prev and 0 < now - prev <= max(60, self.interval * 4):
-                        e += st["power"] * (now - prev) / 3.6e6
+                        dt = now - prev
+                        e += st["power"] * dt / 3.6e6
+                        on = dt if st.get("state", "ON") == "ON" else 0.0
+                        stats_add(self.ustats.setdefault(name, stats_new(now)), now, st["power"] * dt / 3600.0, on, dt)
                     self.energy[name] = e
                     # Min/Max nur aus echten Messungen bei eingeschalteter Dose (aus = immer 0 W)
                     if measured and st.get("state", "ON") == "ON":
@@ -1049,6 +1148,16 @@ class Daemon:
                 self.energy[name] = 0.0
             self.save_energy()
             log.log(OK, "%s: Energiezaehler zurueckgesetzt", name)
+        elif cmd == "reset_stats":
+            with self.slock:
+                self.ustats[name] = stats_new(time.time())
+            self.save_stats()
+            with self.plock:  # alte Statistikwerte neu senden (bzw. leeren)
+                for f in STAT_FIELDS:
+                    self.sent.pop(f"{self.base}/{name}/{f}", None)
+            for f in STAT_FIELDS:
+                self.pub(f"{self.base}/{name}/{f}", "")
+            log.log(OK, "%s: Verbrauchsstatistik zurueckgesetzt", name)
         else:
             self.reset_power(name)
         self.publish_device(name)
@@ -1150,6 +1259,7 @@ class Daemon:
         try:
             if save:
                 self.save_energy()
+                self.save_stats()
                 if self.slock.acquire(timeout=2):
                     self.slock.release()
                     self.save_pstats()
@@ -1185,6 +1295,17 @@ class Daemon:
         except OSError as e:
             log.warning("energy.json: %s", e)
 
+    def save_stats(self):
+        now = time.time()
+        with self.slock:
+            for st in self.ustats.values():
+                stats_prune(st, now)
+            data = {n: stats_dump(st) for n, st in self.ustats.items()}
+        try:
+            write_json_atomic(STATS, data)
+        except OSError as e:
+            log.warning("stats.json: %s", e)
+
     def save_pstats(self):
         with self.slock:
             data = {n: dict(v) for n, v in self.pstats.items()}
@@ -1219,6 +1340,10 @@ class Daemon:
                              power_min_at=ps.get("min_at"), power_max_at=ps.get("max_at"))
                 if ps.get("since"):
                     s["power_since"] = ps["since"]
+                us = self.ustats.get(n)
+                if us is not None:
+                    s["stats"] = stats_summary(us, now)
+                    s["stats_since"] = us.get("since")
                 w = self.workers.get(n)
                 if w is not None and w.current:
                     s["busy"] = {"what": w.current[0], "secs": round(now - w.current[1], 1)}
@@ -1308,6 +1433,7 @@ class Daemon:
                 if now - last_save >= 60:
                     last_save = now
                     self.save_energy()
+                    self.save_stats()
                     if self.pstats_dirty:
                         self.save_pstats()
                 if now - last_pid >= 60:
@@ -1343,6 +1469,7 @@ class Daemon:
                 w.cv.notify_all()
         self.save_energy()
         self.save_pstats()
+        self.save_stats()
         if self.client is not None:
             try:
                 self.client.loop_stop()

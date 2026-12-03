@@ -1,6 +1,6 @@
 <?php
 // Steuer-Schnittstelle (HTTP, z. B. fuer Loxone virtuelle Ausgaenge):
-//   control.php?name=<Name>&cmd=on|off|toggle|status|reset_energy|reset_power
+//   control.php?name=<Name>&cmd=on|off|toggle|status|reset_energy|reset_power|reset_stats
 //   control.php?cmd=daemon_start
 // Befehle laufen ueber den Dienst, damit nie zwei Verbindungen zur Dose offen sind.
 // Energiemessung: off/toggle bleiben gueltige Befehle, die Dose wird aber nicht ausgeschaltet
@@ -39,7 +39,7 @@ if ($cmd === "gateway_sync") {
 }
 
 // Befehle, die nicht schalten (auch waehrend der Startsperre erlaubt)
-const LT_RESET_CMDS = array("reset_energy", "reset_power");
+const LT_RESET_CMDS = array("reset_energy", "reset_power", "reset_stats");
 
 if (!preg_match('/^[A-Za-z0-9_-]+$/', $name) ||
     !in_array($cmd, array_merge(array("on", "off", "toggle", "status"), LT_RESET_CMDS))) {

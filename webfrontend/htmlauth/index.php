@@ -2,7 +2,16 @@
 require_once "loxberry_web.php";
 
 // Werte, die ans MQTT Gateway (und damit an den Miniserver) gemeldet werden koennen
-const LT_FIELDS = array("switch", "power", "voltage", "current", "energy", "online", "power_min", "power_max", "energy_mode");
+const LT_FIELDS_BASE = array("switch", "power", "voltage", "current", "energy", "online", "power_min", "power_max", "energy_mode");
+// Verbrauchsstatistik: je Zeitraum (h Stunde, d Tag, w Woche, m Monat) mittlere Leistung, Energie, Einschaltdauer
+const LT_PERIODS = array("h" => "Stunde", "d" => "Tag", "w" => "Woche", "m" => "Monat");
+const LT_STATKINDS = array("avg_power" => array("Ø Leistung", "W"), "energy" => array("Energie", "kWh"), "on" => array("Einschaltdauer", "%"));
+function lt_stat_fields() {
+    $o = array();
+    foreach (LT_PERIODS as $p => $pl) foreach (LT_STATKINDS as $k => $kl) $o[] = $k . "_" . $p;
+    return $o;
+}
+define("LT_FIELDS", array_merge(LT_FIELDS_BASE, lt_stat_fields()));
 $page = $_GET["page"] ?? "status";
 if (!in_array($page, array("status", "settings", "help", "log"))) $page = "status";
 $cfgfile = LBPCONFIGDIR . "/localtuya.json";
@@ -172,6 +181,11 @@ LBWeb::lbheader("Local Tuya", "", "");
 .lt .mm .rst { margin-left: auto; border: 1px solid #b9c1c6; background: #fff; color: #333; border-radius: 6px; padding: 3px 9px; font-size: 12px; cursor: pointer; }
 .lt .mm .rst:disabled { opacity: .5; cursor: wait; }
 .lt .mm .since { flex-basis: 100%; font-size: 11px; color: #6b757c; }
+.lt table.st { width: 100%; border-collapse: collapse; margin: 8px 0 2px; font-size: 13px; }
+.lt table.st th, .lt table.st td { padding: 3px 4px; text-align: right; border-bottom: 1px solid #eceff1; }
+.lt table.st th:first-child, .lt table.st td:first-child { text-align: left; color: #555; }
+.lt table.st th { font-weight: 600; color: #6b757c; font-size: 12px; }
+.lt .bar-on { display: inline-block; height: 6px; border-radius: 3px; background: #6dac20; vertical-align: middle; margin-right: 4px; }
 .lt .err { color: #8a1f14; font-size: 13px; margin-top: 6px; }
 .lt .meta { color: #6b757c; font-size: 12px; margin-top: 6px; }
 .lt .link { color: #3b6d0a; cursor: pointer; font-size: 12px; text-decoration: underline; background: none; border: 0; padding: 0; }
@@ -222,7 +236,7 @@ LBWeb::lbheader("Local Tuya", "", "");
   var hold = {};      // Name -> {state, until}: nach dem Schalten bestaetigter Zustand
   var cmdSeq = 0;     // zaehlt abgeschlossene Schaltbefehle, um veraltete Statusantworten zu erkennen
   var openDps = {};   // geoeffnete Rohdaten bleiben bei der Aktualisierung offen, bis der Reiter verlassen wird
-  var RESET = { reset_energy: 1, reset_power: 1 };   // Befehle ohne Schalten
+  var RESET = { reset_energy: 1, reset_power: 1, reset_stats: 1 };   // Befehle ohne Schalten
   var cmdErr = {};    // Name -> Fehlermeldung des letzten Befehls (wird einige Sekunden angezeigt)
 
   function call(name, cmd) {
@@ -283,6 +297,30 @@ LBWeb::lbheader("Local Tuya", "", "");
     mm.appendChild(rp);
     if (d.power_since) mm.appendChild(el("span", "since", "Leistung Min/Max seit " + when(d.power_since)));
     c.appendChild(mm);
+    // Verbrauchsstatistik: gleitende Zeitraeume (letzte 60 min, 24 h, 7 Tage, 30 Tage)
+    if (d.stats) {
+      var tb = el("table", "st"), hr = el("tr");
+      ["Zeitraum", "Ø Leistung", "Energie", "Ein"].forEach(function (t) { hr.appendChild(el("th", "", t)); });
+      tb.appendChild(hr);
+      [["h", "Stunde", 3600], ["d", "Tag", 86400], ["w", "Woche", 604800], ["m", "Monat", 2592000]].forEach(function (p) {
+        var v = d.stats[p[0]] || {}, tr = el("tr");
+        var lbl = el("td", "", p[1]);
+        lbl.title = "gleitend: letzte " + ({h: "60 Minuten", d: "24 Stunden", w: "7 Tage", m: "30 Tage"})[p[0]] +
+          (v.secs && v.secs < p[2] * 0.95 ? " – bisher " + (v.secs / 3600).toFixed(1).replace(".", ",") + " h erfasst" : "");
+        if (v.secs && v.secs < p[2] * 0.95) lbl.textContent = p[1] + " *";
+        tr.appendChild(lbl);
+        tr.appendChild(el("td", "", v.avg_power == null ? "–" : num(v.avg_power, 1) + " W"));
+        tr.appendChild(el("td", "", v.energy == null ? "–" : num(v.energy, 3) + " kWh"));
+        var on = el("td");
+        if (v.on == null) on.textContent = "–";
+        else { var b = el("span", "bar-on"); b.style.width = Math.max(1, Math.round(v.on * 0.4)) + "px"; on.appendChild(b); on.appendChild(document.createTextNode(num(v.on, 1) + " %")); }
+        tr.appendChild(on); tb.appendChild(tr);
+      });
+      c.appendChild(tb);
+      var sl = el("div", "meta", "Ø = mittlere Leistung im Zeitraum, Ein = Einschaltdauer. * = Zeitraum noch nicht vollständig erfasst." +
+        (d.stats_since ? " Statistik seit " + when(d.stats_since) + "." : ""));
+      c.appendChild(sl);
+    }
     if (d.error) c.appendChild(el("div", "err", d.error));
     var ce = cmdErr[d.name];
     if (ce && Date.now() < ce.until && ce.text !== d.error) c.appendChild(el("div", "err", "Befehl: " + ce.text));
@@ -296,6 +334,10 @@ LBWeb::lbheader("Local Tuya", "", "");
     var rs = el("button", "link", "Energiezähler zurücksetzen"); rs.setAttribute("data-role", "none");
     rs.onclick = function () { if (confirm("Energiezähler von " + d.name + " auf 0 setzen?")) call(d.name, "reset_energy"); };
     c.appendChild(rs);
+    c.appendChild(document.createTextNode(" · "));
+    var rst = el("button", "link", "Statistik zurücksetzen"); rst.setAttribute("data-role", "none");
+    rst.onclick = function () { if (confirm("Verbrauchsstatistik von " + d.name + " löschen?")) call(d.name, "reset_stats"); };
+    c.appendChild(rst);
     if (d.dps) { var dt = el("details"); if (openDps[d.name]) dt.open = true;
       dt.addEventListener("toggle", function () { openDps[d.name] = dt.open; }); dt.appendChild(el("summary", "", "Rohdaten (DPS)")); dt.appendChild(el("pre", "", JSON.stringify(d.dps, null, 1))); c.appendChild(dt); }
     return c;
@@ -439,9 +481,18 @@ LBWeb::lbheader("Local Tuya", "", "");
       </label>
       <?php } ?>
     </div>
+    <p class="note" style="margin-top:14px"><b>Verbrauchsstatistik</b> (gleitend: Stunde = letzte 60 min, Tag = 24 h, Woche = 7 Tage, Monat = 30 Tage). Ø Leistung in W entspricht dem Verbrauch in Wh pro Stunde.</p>
+    <div class="f">
+      <?php foreach (LT_PERIODS as $p => $pl) foreach (LT_STATKINDS as $k => $kl) { $f = $k . "_" . $p; ?>
+      <label style="display:flex;gap:8px;align-items:center;font-size:14px;color:#222">
+        <input data-role="none" type="checkbox" name="gw_fields[]" value="<?=$f?>" style="width:auto"<?=in_array($f, $ltcfg['gw_fields']) ? ' checked' : ''?>> <?=$h($kl[0] . " " . $pl . " (" . $kl[1] . ")")?>
+      </label>
+      <?php } ?>
+    </div>
   </fieldset>
 
   <p class="note"><b>Modus „Energiemessung“</b> (je Steckdose) für kritische Verbraucher wie Kühlschränke: Die Dose lässt sich weder per Loxone noch über die Statusseite ausschalten. Wird sie in der App (oder am Taster) ausgeschaltet, schaltet das Plugin sie wieder ein, sobald sie länger als 20 s online ist. Die Befehle <code>off</code>/<code>toggle</code> bleiben gültig, schalten aber nicht aus.</p>
+  <p class="note"><b>Device ID und Local Key</b> für LEDVANCE-Steckdosen ermitteln: Anleitung und Links in der <a href="https://github.com/Hofmanju/LoxBerry-Plugin-localtuya#local-key-und-device-id-ermitteln" target="_blank" rel="noopener">Beschreibung auf GitHub</a>. IP-Adresse, Device ID und Protokoll zeigt <code>python3 -m tinytuya scan</code> im LoxBerry-Terminal.</p>
   <div id="devs"><?php foreach ($rows as $d) lt_dev_form($d, $h); ?></div>
   <template id="tpl"><?php lt_dev_form($blank, $h); ?></template>
   <p>
@@ -474,8 +525,9 @@ LBWeb::lbheader("Local Tuya", "", "");
   <legend>Verwendung</legend>
   <ul>
     <li>MQTT-Status: <code><?=$h($ltcfg['mqtt']['basetopic'])?>/&lt;Name&gt;/switch</code> (1/0), <code>state</code> (ON/OFF), <code>power</code> (W), <code>power_min</code> / <code>power_max</code> (W), <code>voltage</code> (V), <code>current</code> (A), <code>energy</code> (kWh), <code>online</code>, <code>energy_mode</code> (1 = Energiemessung)</li>
-    <li>MQTT-Befehl: <code><?=$h($ltcfg['mqtt']['basetopic'])?>/&lt;Name&gt;/cmd</code> mit <code>on</code>, <code>off</code>, <code>toggle</code> (auch 1/0), <code>reset_power</code>, <code>reset_energy</code></li>
-    <li>HTTP (virtueller Ausgang): <code>/admin/plugins/localtuya/control.php?name=&lt;Name&gt;&amp;cmd=on|off|toggle|status|reset_energy|reset_power</code></li>
+    <li>Verbrauchsstatistik: <code>avg_power_h|d|w|m</code> (Ø Leistung in W), <code>energy_h|d|w|m</code> (Energie im Zeitraum in kWh), <code>on_h|d|w|m</code> (Einschaltdauer in %) – h = letzte 60 min, d = 24 h, w = 7 Tage, m = 30 Tage, jeweils gleitend. Gezählt wird nur die Zeit, in der die Dose erreichbar war.</li>
+    <li>MQTT-Befehl: <code><?=$h($ltcfg['mqtt']['basetopic'])?>/&lt;Name&gt;/cmd</code> mit <code>on</code>, <code>off</code>, <code>toggle</code> (auch 1/0), <code>reset_power</code>, <code>reset_energy</code>, <code>reset_stats</code></li>
+    <li>HTTP (virtueller Ausgang): <code>/admin/plugins/localtuya/control.php?name=&lt;Name&gt;&amp;cmd=on|off|toggle|status|reset_energy|reset_power|reset_stats</code></li>
     <li>Energiemessung: <code>off</code> und <code>toggle</code> schalten nicht aus; die HTTP-Antwort enthält dann <code>"blocked": true</code>. Status und JSON enthalten das Flag <code>energy_mode</code>.</li>
     <li>MQTT Gateway v2 verarbeitet nur exakt gelistete Topics. Das Plugin trägt sie beim Start und nach jedem Speichern selbst in die Gateway-Subscriptions ein (kein Wildcard nötig).</li>
     <li>Energie wird vom Plugin aus der Leistung aufsummiert und bleibt über Neustarts erhalten.</li>
@@ -538,7 +590,7 @@ function ltTest(name, cmd, out) {
     <p class="note" style="margin:2px 0">Befehl bei AUS:</p><?php lt_code($ctl . "?name=" . $n . "&cmd=off", $h); ?>
   <?php } ?>
   <p class="note"><b>3.</b> Den Befehl mit dem Ausgang eines Schalters, Tasters oder Zeitprogramms verbinden. Für einen Taster, der bei jedem Druck umschaltet, kannst du <code>&amp;cmd=toggle</code> als Befehl bei EIN verwenden (Befehl bei AUS leer lassen).</p>
-  <p class="note">Weitere Befehle: <code>cmd=status</code> (Zustand abfragen), <code>cmd=reset_energy</code> (Energiezähler zurücksetzen) und <code>cmd=reset_power</code> (Leistung Min/Max zurücksetzen).</p>
+  <p class="note">Weitere Befehle: <code>cmd=status</code> (Zustand abfragen), <code>cmd=reset_energy</code> (Energiezähler zurücksetzen), <code>cmd=reset_power</code> (Leistung Min/Max zurücksetzen) und <code>cmd=reset_stats</code> (Verbrauchsstatistik löschen).</p>
 </fieldset>
 
 <fieldset>
@@ -576,9 +628,13 @@ function ltTest(name, cmd, out) {
             . "Leistung Min    " . $vi . "_power_min     " . $base . "/" . $n . "/power_min=\\v\n"
             . "Leistung Max    " . $vi . "_power_max     " . $base . "/" . $n . "/power_max=\\v\n"
             . "Energie         " . $vi . "_energy        " . $base . "/" . $n . "/energy=\\v\n"
-            . "Energiemessung  " . $vi . "_energy_mode   " . $base . "/" . $n . "/energy_mode=\\v", $h);
+            . "Energiemessung  " . $vi . "_energy_mode   " . $base . "/" . $n . "/energy_mode=\\v\n"
+            . "Ø Leistung Tag  " . $vi . "_avg_power_d   " . $base . "/" . $n . "/avg_power_d=\\v\n"
+            . "Energie Woche   " . $vi . "_energy_w      " . $base . "/" . $n . "/energy_w=\\v\n"
+            . "Ein-% Monat     " . $vi . "_on_m          " . $base . "/" . $n . "/on_m=\\v", $h);
   } ?>
-  <p class="note">Schalter, Online und Energiemessung sind 1 oder 0, Leistung (auch Min/Max) in W, Spannung in V, Strom in A, Energie in kWh. Den Eingang <i>Schalter</i> kannst du als Rückmeldung für die Anzeige im Loxone-Schalter nutzen.</p>
+  <p class="note">Für die Statistik gilt dasselbe Schema für alle Zeiträume: <code>avg_power_h</code>, <code>_d</code>, <code>_w</code>, <code>_m</code>, ebenso <code>energy_…</code> und <code>on_…</code>.</p>
+  <p class="note">Schalter, Online und Energiemessung sind 1 oder 0, Leistung (auch Min/Max und Ø) in W, Spannung in V, Strom in A, Energie in kWh, Einschaltdauer in %. Den Eingang <i>Schalter</i> kannst du als Rückmeldung für die Anzeige im Loxone-Schalter nutzen.</p>
 </fieldset>
 
 <fieldset>
