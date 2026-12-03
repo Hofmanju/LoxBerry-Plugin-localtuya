@@ -28,6 +28,11 @@ function lt_load_cfg($f) {
 function lt_bool($v) {
     return $v === true || in_array(strtolower(trim(strval($v))), array("1", "true", "yes", "on", "ja"), true);
 }
+// Einsatzzweck: freier Anzeigetext, ersetzt in der Statusseite den Namen (MQTT-Name bleibt unveraendert)
+function lt_label($v) {
+    $v = trim(preg_replace('/\s+/u', ' ', strval($v)));
+    return function_exists("mb_substr") ? mb_substr($v, 0, 60) : substr($v, 0, 60);
+}
 $ltcfg = lt_load_cfg($cfgfile);
 
 // ---- Speichern (vor jeder Ausgabe, danach Redirect)
@@ -52,6 +57,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && ($_POST["action"] ?? "") === "save"
         $seen[$name] = 1;
         $new["devices"][] = array(
             "name" => $name,
+            "label" => lt_label($_POST["d_label"][$i] ?? ""),
             "id" => trim($_POST["d_id"][$i]),
             "ip" => trim($_POST["d_ip"][$i]),
             "key" => trim($_POST["d_key"][$i]),
@@ -93,6 +99,7 @@ function lt_clean_cfg($in) {
         $seen[$name] = 1;
         $out["devices"][] = array(
             "name" => $name, "id" => $id,
+            "label" => lt_label($d["label"] ?? ""),
             "ip" => trim(strval($d["ip"] ?? "")),
             "key" => trim(strval($d["key"] ?? "")),
             "version" => trim(strval($d["version"] ?? "")) ?: "3.3",
@@ -166,6 +173,7 @@ LBWeb::lbheader("Local Tuya", "", "");
 .lt .card.off { opacity: .6; }
 .lt .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .lt .head b { font-size: 17px; word-break: break-all; }
+.lt .tname { font-size: 11px; color: #6b757c; font-family: monospace; }
 .lt .em { display: inline-block; margin: 4px 0 0 6px; vertical-align: middle; padding: 2px 8px; border-radius: 10px; background: #e3eefb; color: #1d4f86; font-size: 11px; font-weight: 600; }
 .lt .sw { border: 0; border-radius: 20px; padding: 8px 20px; font-weight: bold; font-size: 15px; cursor: pointer; color: #fff; background: #9aa3a9; }
 .lt .sw.on { background: #6dac20; }
@@ -263,7 +271,9 @@ LBWeb::lbheader("Local Tuya", "", "");
   function card(d) {
     var c = el("div", "card" + (d.online ? "" : " off"));
     var head = el("div", "head");
-    var title = el("div"); title.appendChild(el("b", "", d.name));
+    // Einsatzzweck ersetzt den Namen in der Anzeige; der technische Name (MQTT/Loxone) steht klein darunter
+    var title = el("div"); title.appendChild(el("b", "", d.label || d.name));
+    if (d.label) { var tn = el("div", "tname", d.name); tn.title = "Name für MQTT und Loxone"; title.appendChild(tn); }
     if (d.energy_mode) {
       var em = el("div", "em", "⚡ Energiemessung");
       em.title = "Ausschalten gesperrt (App und Loxone). Ist die Dose aus und länger als 20 s online, wird sie eingeschaltet.";
@@ -293,9 +303,9 @@ LBWeb::lbheader("Local Tuya", "", "");
       mm.appendChild(s);
     });
     var rp = el("button", "rst", "↺ Reset"); rp.setAttribute("data-role", "none");
-    rp.title = "Leistung Min/Max von " + d.name + " zurücksetzen";
+    rp.title = "Leistung Min/Max von " + (d.label || d.name) + " zurücksetzen";
     rp.disabled = !!busy[d.name];
-    rp.onclick = function () { if (confirm("Min/Max der Leistung von " + d.name + " zurücksetzen?")) call(d.name, "reset_power"); };
+    rp.onclick = function () { if (confirm("Min/Max der Leistung von " + (d.label || d.name) + " zurücksetzen?")) call(d.name, "reset_power"); };
     mm.appendChild(rp);
     if (d.power_since) mm.appendChild(el("span", "since", "Leistung Min/Max seit " + when(d.power_since)));
     c.appendChild(mm);
@@ -341,11 +351,11 @@ LBWeb::lbheader("Local Tuya", "", "");
     c.appendChild(mb);
     c.appendChild(el("div", "meta", (d.online ? "erreichbar" : "nicht erreichbar") + " · " + (d.ip || "IP automatisch") + " · letzte Antwort " + ago(d.last_seen)));
     var rs = el("button", "link", "Energiezähler zurücksetzen"); rs.setAttribute("data-role", "none");
-    rs.onclick = function () { if (confirm("Energiezähler von " + d.name + " auf 0 setzen?")) call(d.name, "reset_energy"); };
+    rs.onclick = function () { if (confirm("Energiezähler von " + (d.label || d.name) + " auf 0 setzen?")) call(d.name, "reset_energy"); };
     c.appendChild(rs);
     c.appendChild(document.createTextNode(" · "));
     var rst = el("button", "link", "Statistik zurücksetzen"); rst.setAttribute("data-role", "none");
-    rst.onclick = function () { if (confirm("Verbrauchsstatistik von " + d.name + " löschen?")) call(d.name, "reset_stats"); };
+    rst.onclick = function () { if (confirm("Verbrauchsstatistik von " + (d.label || d.name) + " löschen?")) call(d.name, "reset_stats"); };
     c.appendChild(rst);
     if (d.dps) { var dt = el("details"); if (openDps[d.name]) dt.open = true;
       dt.addEventListener("toggle", function () { openDps[d.name] = dt.open; }); dt.appendChild(el("summary", "", "Rohdaten (DPS)")); dt.appendChild(el("pre", "", JSON.stringify(d.dps, null, 1))); c.appendChild(dt); }
@@ -413,14 +423,15 @@ LBWeb::lbheader("Local Tuya", "", "");
 
 <?php } elseif ($page === "settings") {
     $rows = $ltcfg["devices"];
-    $blank = array("name" => "", "id" => "", "ip" => "", "key" => "", "version" => "3.3", "energy_mode" => false,
+    $blank = array("name" => "", "label" => "", "id" => "", "ip" => "", "key" => "", "version" => "3.3", "energy_mode" => false,
                    "dps_switch" => "", "dps_power" => "", "dps_voltage" => "", "dps_current" => "");
     if (!count($rows)) $rows[] = $blank;
     function lt_dev_form($d, $h) { $em = lt_bool($d["energy_mode"] ?? false); ?>
     <fieldset class="dev">
       <legend>Steckdose</legend>
       <div class="f">
-        <label>Name (Buchstaben, Ziffern, _ -)<input data-role="none" name="d_name[]" value="<?=$h($d['name'])?>" placeholder="Wohnzimmer" pattern="[A-Za-z0-9_\-]+"></label>
+        <label title="Technischer Name: steht im MQTT-Topic und in den Namen der virtuellen Eingänge in Loxone. Bei einem neuen Einsatzzweck nicht ändern.">Name für MQTT/Loxone (Buchstaben, Ziffern, _ -)<input data-role="none" name="d_name[]" value="<?=$h($d['name'])?>" placeholder="Steckdose1" pattern="[A-Za-z0-9_\-]+"></label>
+        <label title="Freier Text für die Statusseite, z. B. „Kühlschrank Keller“. Ersetzt dort den Namen. MQTT-Topics und Loxone bleiben unverändert.">Einsatzzweck (Anzeige)<input data-role="none" name="d_label[]" value="<?=$h($d['label'] ?? '')?>" placeholder="z. B. Kühlschrank Keller" maxlength="60"></label>
         <label>Device ID<input data-role="none" name="d_id[]" value="<?=$h($d['id'])?>" placeholder="bf1234…"></label>
         <label>IP-Adresse (fest vergeben)<input data-role="none" name="d_ip[]" value="<?=$h($d['ip'])?>" placeholder="192.168.1.50"></label>
         <label>Local Key<input data-role="none" name="d_key[]" type="password" value="<?=$h($d['key'])?>" autocomplete="off" onfocus="this.type='text'" onblur="this.type='password'"></label>

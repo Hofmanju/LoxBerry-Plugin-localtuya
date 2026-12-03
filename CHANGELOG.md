@@ -1,5 +1,8 @@
 # Änderungen
 
+## 0.4.4 – 03.12.2026
+- Neu: Feld „Einsatzzweck“ je Steckdose. Es ersetzt auf der Statusseite den Namen, der technische Name steht klein darunter. MQTT-Topics und die virtuellen Eingänge in Loxone bleiben unverändert, wenn sich der Einsatzzweck ändert.
+
 ## 0.4.3 – 03.12.2026
 - Statusseite: Die Steckdosenkarten haben eine Meldezeile mit fester Höhe. Es steht immer nur die wichtigste Meldung darin, Details im Tooltip. Die Anzeige springt nicht mehr, wenn eine Dose nicht erreichbar ist.
 - Knöpfe „Gateway abgleichen“ und „Finder bereinigen“ entfernt. Beides erledigt der Dienst beim Start und nach dem Speichern selbst.

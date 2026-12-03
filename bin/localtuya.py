@@ -64,7 +64,7 @@ STAT_FIELDS = tuple(f"{k}_{w[0]}" for w in STAT_WINDOWS for k in ("avg_power", "
 GW_FIELDS = ("switch", "power", "voltage", "current", "energy", "online", "power_min", "power_max",
              "energy_mode") + STAT_FIELDS
 STATE_HOLD_SECS = 20.0  # so lange nach dem Schalten abweichende Zustandstelegramme ignoriert werden
-VERSION = "0.4.3"      # wird beim Bauen aus plugin.cfg uebernommen
+VERSION = "0.4.4"      # wird beim Bauen aus plugin.cfg uebernommen
 READY_AFTER_SECS = 10.0  # so lange nach dem Start bleibt das Schalten gesperrt (Dienst noch nicht stabil)
 ENERGY_ON_AFTER_SECS = 20.0  # Energiemessung: so lange muss eine ausgeschaltete Dose online sein, bis sie eingeschaltet wird
 STALE_FIELDS = GW_FIELDS + ("state", "json")  # alles, was der Dienst selbst publiziert
@@ -1336,7 +1336,7 @@ class Daemon:
                 s = dict(self.state[n])
                 if "cmd_ack" in s:
                     s["cmd_ack"] = dict(s["cmd_ack"])
-                s.update(name=n, ip=self.devs[n].get("ip", ""))
+                s.update(name=n, ip=self.devs[n].get("ip", ""), label=str(self.devs[n].get("label") or ""))
                 if n in self.energy:
                     s["energy"] = round(self.energy[n], 3)
                 ps = self.pstats.get(n) or {}
