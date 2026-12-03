@@ -186,6 +186,8 @@ LBWeb::lbheader("Local Tuya", "", "");
 .lt table.st th:first-child, .lt table.st td:first-child { text-align: left; color: #555; }
 .lt table.st th { font-weight: 600; color: #6b757c; font-size: 12px; }
 .lt .bar-on { display: inline-block; height: 6px; border-radius: 3px; background: #6dac20; vertical-align: middle; margin-right: 4px; }
+.lt .msg { height: 2.8em; line-height: 1.4em; overflow: hidden; margin-top: 6px; font-size: 12px; color: #6b757c; }
+.lt .msg.err { color: #8a1f14; font-size: 12px; margin-top: 6px; }
 .lt .err { color: #8a1f14; font-size: 13px; margin-top: 6px; }
 .lt .meta { color: #6b757c; font-size: 12px; margin-top: 6px; }
 .lt .link { color: #3b6d0a; cursor: pointer; font-size: 12px; text-decoration: underline; background: none; border: 0; padding: 0; }
@@ -321,21 +323,23 @@ LBWeb::lbheader("Local Tuya", "", "");
         (d.stats_since ? " Statistik seit " + when(d.stats_since) + "." : ""));
       c.appendChild(sl);
     }
-    // Nicht erreichbar (z. B. ausgesteckt) ist ein Zustand, kein Fehler: neutral anzeigen, Fehlertext nur als Tooltip
-    if (!d.online && d.offline_since) {
-      var offl = el("div", "meta", "Nicht erreichbar seit " + when(d.offline_since) + " (" + ago(d.offline_since) + ") – ausgesteckt oder ausgeschaltet?");
-      if (d.error) offl.title = d.error;
-      c.appendChild(offl);
-    } else if (d.error && d.online) c.appendChild(el("div", "err", d.error));
-    else if (d.error && !d.online) { var wt = el("div", "meta", "Noch keine Antwort"); wt.title = d.error; c.appendChild(wt); }
-    var ce = cmdErr[d.name];
-    if (ce && Date.now() < ce.until && ce.text !== d.error) c.appendChild(el("div", "err", "Befehl: " + ce.text));
-    // laufende Aktion, die auffaellig lange dauert (Watchdog greift nach 90 s ein)
-    if (d.busy && d.busy.secs >= 15) c.appendChild(el("div", "err", d.busy.what + " läuft seit " + Math.round(d.busy.secs) + " s"));
-    // einzelne Abfrage ohne Antwort: Dose gilt weiter als online (erst nach mehreren Aussetzern offline)
-    if (d.online && d.poll_error) c.appendChild(el("div", "meta", "Letzte Abfrage ohne Antwort: " + d.poll_error));
-    if (d.fail_count && d.online) c.appendChild(el("div", "meta", "Abfragen ohne Antwort seit Dienststart: " + d.fail_count));
-    c.appendChild(el("div", "meta", (d.online ? "online" : "offline") + " · " + (d.ip || "IP automatisch") + " · zuletzt " + ago(d.last_seen)));
+    // Meldezeile mit fester Hoehe: immer genau EINE Meldung (die wichtigste), damit die Karten nicht springen.
+    // Nicht erreichbar (z. B. ausgesteckt) ist ein Zustand, kein Fehler: grau statt rot, Fehlertext als Tooltip.
+    var msg = null, ce = cmdErr[d.name];
+    if (ce && Date.now() < ce.until) msg = ["err", "Befehl: " + ce.text];
+    else if (d.online && d.busy && d.busy.secs >= 15) msg = ["err", d.busy.what + " läuft seit " + Math.round(d.busy.secs) + " s"];
+    else if (d.online && d.error) msg = ["err", d.error];
+    else if (!d.online && d.offline_since) msg = ["meta", "Nicht erreichbar seit " + when(d.offline_since) + " – ausgesteckt oder ausgeschaltet?"];
+    else if (!d.online) msg = ["meta", "Noch keine Antwort von der Steckdose"];
+    else if (d.poll_error) msg = ["meta", "Letzte Abfrage ohne Antwort – die Steckdose gilt weiter als erreichbar"];
+    var mb = el("div", "msg " + (msg ? msg[0] : ""), msg ? msg[1] : "");
+    var tip = [];
+    if (d.error) tip.push(d.error);
+    if (d.poll_error) tip.push("Letzte Abfrage: " + d.poll_error);
+    if (d.fail_count) tip.push("Abfragen ohne Antwort seit Dienststart: " + d.fail_count);
+    if (tip.length) mb.title = tip.join("\n");
+    c.appendChild(mb);
+    c.appendChild(el("div", "meta", (d.online ? "erreichbar" : "nicht erreichbar") + " · " + (d.ip || "IP automatisch") + " · letzte Antwort " + ago(d.last_seen)));
     var rs = el("button", "link", "Energiezähler zurücksetzen"); rs.setAttribute("data-role", "none");
     rs.onclick = function () { if (confirm("Energiezähler von " + d.name + " auf 0 setzen?")) call(d.name, "reset_energy"); };
     c.appendChild(rs);
@@ -371,21 +375,7 @@ LBWeb::lbheader("Local Tuya", "", "");
       bar.appendChild(pill(m.connected ? "MQTT verbunden (" + m.host + ":" + m.port + ")" : "MQTT: " + (m.error || "nicht verbunden"), m.connected ? "ok" : "bad"));
       var g = s.gateway || {};
       if (g.error) bar.appendChild(pill("Gateway: " + g.error, "bad"));
-      if (g.version) {
-        var gb = el("button", "btn sec", "Gateway abgleichen"); gb.setAttribute("data-role", "none");
-        gb.title = "Topics beim MQTT Gateway neu anmelden und veraltete Eintraege entfernen";
-        gb.onclick = function () { gb.disabled = true; fetch("control.php?cmd=gateway_sync").then(function () { setTimeout(load, 500); }); };
-        bar.appendChild(gb);
-        var fb = el("button", "btn sec", "Finder bereinigen"); fb.setAttribute("data-role", "none");
-        fb.title = "Der MQTT-Finder merkt sich gesehene Topics 7 Tage. Das setzt ihn zurueck, damit der Gateway geloeschte Topics nicht mehr anbietet.";
-        fb.onclick = function () {
-          fb.disabled = true; fb.textContent = "bereinige …";
-          fetch("control.php?cmd=finder_reset").then(function () { fb.textContent = "Finder bereinigt"; setTimeout(load, 3000); })
-            .catch(function () { fb.textContent = "Fehler"; });
-        };
-        bar.appendChild(fb);
-      }
-      if (g.error) { /* unten angezeigt */ }
+      if (g.error) { /* oben angezeigt */ }
       else if (g.version && !g.topics) bar.appendChild(pill("MQTT Gateway: keine Werte ausgewählt (Einstellungen)", "warn"));
       else if (g.version) bar.appendChild(pill("MQTT Gateway v" + g.version + ": " + g.topics + " Topics angemeldet", "ok"));
     }
@@ -394,7 +384,8 @@ LBWeb::lbheader("Local Tuya", "", "");
     var grid = $("grid"); grid.textContent = "";
     devs.forEach(function (d) { grid.appendChild(card(d)); });
     $("empty").style.display = devs.length ? "none" : "";
-    $("foot").textContent = s.running ? "Basistopic: " + s.basetopic + " · Abfrage alle " + s.interval + " s · aktualisiert " + ago(s.updated) : "";
+    $("foot").textContent = s.running ? "Der Dienst fragt jede Steckdose alle " + s.interval + " s ab und sendet die Werte per MQTT unter " +
+      s.basetopic + "/<Name>/… (z. B. " + s.basetopic + "/" + (devs[0] ? devs[0].name : "Steckdose1") + "/power). Diese Seite aktualisiert sich alle 3 s, Stand des Dienstes: " + ago(s.updated) + "." : "";
   }
   function load() {
     var seq = cmdSeq;
@@ -664,7 +655,7 @@ function ltTest(name, cmd, out) {
     <li><b>„Network Error: Unable to Connect“ / „Steckdose offline“:</b> Die Dose ist nicht erreichbar oder hat bereits eine Verbindung. Smart-Life-/Ledvance-App schließen, feste IP prüfen. Antwortet die Dose trotz Ping nicht, hilft meist kurzes Aus- und Einstecken.</li>
     <li><b>„Watchdog-Neustart“ auf der Statusseite:</b> Eine Abfrage oder ein Schaltbefehl hing länger als 90 s, der Dienst hat sich deshalb neu gestartet. Im Log steht davor, welche Dose betroffen war, mit Stacktrace.</li>
     <li><b>Diagnose bei Hängern:</b> <code>kill -USR1 &lt;PID&gt;</code> (PID steht in <code>status.json</code>) schreibt alle Threads mit Stacktrace ins Log und nach <code>threads.log</code>. Stündlich steht außerdem ein „Lebenszeichen“ mit Laufzeit, Threads und Zählern im Log.</li>
-    <li><b>Der MQTT Gateway bietet gelöschte Topics weiter an:</b> Er bekommt sie vom MQTT-Finder, der gesehene Topics bis zu 7 Tage behält. Auf der Status-Seite „Finder bereinigen“ klicken (geschieht nach dem Entfernen alter Topics auch automatisch) und die Gateway-Seite neu laden.</li>
+    <li><b>Der MQTT Gateway bietet gelöschte Topics weiter an:</b> Er bekommt sie vom MQTT-Finder, der gesehene Topics bis zu 7 Tage behält. Das Plugin setzt den Finder nach dem Entfernen alter Topics automatisch zurück. Danach die Gateway-Seite neu laden.</li>
     <li><b>HTTP 401:</b> Benutzer oder Passwort in der Adresse des virtuellen Ausgangs stimmen nicht.</li>
     <li><b>Schalten klappt, Rückmeldung fehlt:</b> Wert unter Einstellungen anhaken und im MQTT Gateway prüfen, ob das Topic <code><?=$h($base)?>/&lt;Name&gt;/switch</code> ankommt.</li>
   </ul>

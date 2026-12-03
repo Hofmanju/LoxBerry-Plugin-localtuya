@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.4.3 – 03.12.2026
+- Statusseite: Die Steckdosenkarten haben eine Meldezeile mit fester Höhe. Es steht immer nur die wichtigste Meldung darin, Details im Tooltip. Die Anzeige springt nicht mehr, wenn eine Dose nicht erreichbar ist.
+- Knöpfe „Gateway abgleichen“ und „Finder bereinigen“ entfernt. Beides erledigt der Dienst beim Start und nach dem Speichern selbst.
+- Fußzeile der Statusseite verständlich formuliert (Abfrageintervall, MQTT-Topic, Stand).
+
 ## 0.4.2 – 03.12.2026
 - Nicht erreichbare Steckdosen (z. B. ausgesteckt) werden als Zustand angezeigt, nicht mehr als roter Fehler. Die Statuszeile zählt sie („2 nicht erreichbar“), das Log führt sie als Info.
 - Behoben: Lief noch ein Dienst aus einem anderen Plugin-Ordner (Rest einer parallelen Installation, z. B. `localtuya_1db`), konnte die neue Version nicht starten und „Speichern“ startete nur den alten Dienst neu. Der Dienst beendet solche Reste jetzt beim Start.
