@@ -1,5 +1,8 @@
 # Änderungen
 
+## 0.4.1 – 03.12.2026
+- Behoben: Lag das Plugin nicht im Ordner `localtuya` (z. B. `localtuya01`, wenn LoxBerry es parallel zu einer älteren Installation angelegt hat), las der Dienst Konfiguration und Daten aus dem falschen Ordner und meldete „keine Steckdosen“. Dienst, Watchdog und Hilfeseite ermitteln den Plugin-Ordner jetzt selbst.
+
 ## 0.4.0 – 03.12.2026
 - Neu: Verbrauchsstatistik je Steckdose für die letzte Stunde, den letzten Tag, die letzte Woche und den letzten Monat (gleitend): mittlere Leistung (W), Energie (kWh) und Einschaltdauer (%). Gezählt wird nur die Zeit, in der die Dose erreichbar war.
 - Neue MQTT-Topics `avg_power_h|d|w|m`, `energy_h|d|w|m`, `on_h|d|w|m`, einzeln beim MQTT Gateway anmeldbar. Die Werte stehen auch im JSON-Topic und auf der Statusseite.

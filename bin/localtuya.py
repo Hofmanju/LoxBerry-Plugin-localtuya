@@ -29,7 +29,11 @@ import threading
 import time
 import traceback
 
-PLUGIN = "localtuya"
+# Plugin-Ordner aus dem eigenen Pfad (<LoxBerry>/bin/plugins/<Ordner>/localtuya.py). LoxBerry vergibt den
+# Ordner bei der Installation; ist "localtuya" schon belegt, heisst er z. B. "localtuya01". Nie fest annehmen.
+PLUGIN = os.path.basename(os.path.dirname(os.path.abspath(__file__))) or "localtuya"
+if PLUGIN in ("bin", ""):  # Aufruf aus dem Quellordner (Entwicklung/Test)
+    PLUGIN = "localtuya"
 # <LoxBerry>/bin/plugins/localtuya/localtuya.py -> drei Ebenen hoch = LoxBerry-Basisordner
 LBHOME = os.environ.get("LBHOMEDIR") or os.path.abspath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
@@ -60,7 +64,7 @@ STAT_FIELDS = tuple(f"{k}_{w[0]}" for w in STAT_WINDOWS for k in ("avg_power", "
 GW_FIELDS = ("switch", "power", "voltage", "current", "energy", "online", "power_min", "power_max",
              "energy_mode") + STAT_FIELDS
 STATE_HOLD_SECS = 20.0  # so lange nach dem Schalten abweichende Zustandstelegramme ignoriert werden
-VERSION = "0.4.0"      # wird beim Bauen aus plugin.cfg uebernommen
+VERSION = "0.4.1"      # wird beim Bauen aus plugin.cfg uebernommen
 READY_AFTER_SECS = 10.0  # so lange nach dem Start bleibt das Schalten gesperrt (Dienst noch nicht stabil)
 ENERGY_ON_AFTER_SECS = 20.0  # Energiemessung: so lange muss eine ausgeschaltete Dose online sein, bis sie eingeschaltet wird
 STALE_FIELDS = GW_FIELDS + ("state", "json")  # alles, was der Dienst selbst publiziert

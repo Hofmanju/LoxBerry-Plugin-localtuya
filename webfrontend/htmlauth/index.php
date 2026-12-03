@@ -527,7 +527,7 @@ LBWeb::lbheader("Local Tuya", "", "");
     <li>MQTT-Status: <code><?=$h($ltcfg['mqtt']['basetopic'])?>/&lt;Name&gt;/switch</code> (1/0), <code>state</code> (ON/OFF), <code>power</code> (W), <code>power_min</code> / <code>power_max</code> (W), <code>voltage</code> (V), <code>current</code> (A), <code>energy</code> (kWh), <code>online</code>, <code>energy_mode</code> (1 = Energiemessung)</li>
     <li>Verbrauchsstatistik: <code>avg_power_h|d|w|m</code> (Ø Leistung in W), <code>energy_h|d|w|m</code> (Energie im Zeitraum in kWh), <code>on_h|d|w|m</code> (Einschaltdauer in %) – h = letzte 60 min, d = 24 h, w = 7 Tage, m = 30 Tage, jeweils gleitend. Gezählt wird nur die Zeit, in der die Dose erreichbar war.</li>
     <li>MQTT-Befehl: <code><?=$h($ltcfg['mqtt']['basetopic'])?>/&lt;Name&gt;/cmd</code> mit <code>on</code>, <code>off</code>, <code>toggle</code> (auch 1/0), <code>reset_power</code>, <code>reset_energy</code>, <code>reset_stats</code></li>
-    <li>HTTP (virtueller Ausgang): <code>/admin/plugins/localtuya/control.php?name=&lt;Name&gt;&amp;cmd=on|off|toggle|status|reset_energy|reset_power|reset_stats</code></li>
+    <li>HTTP (virtueller Ausgang): <code>/admin/plugins/<?=$h(LBPPLUGINDIR)?>/control.php?name=&lt;Name&gt;&amp;cmd=on|off|toggle|status|reset_energy|reset_power|reset_stats</code></li>
     <li>Energiemessung: <code>off</code> und <code>toggle</code> schalten nicht aus; die HTTP-Antwort enthält dann <code>"blocked": true</code>. Status und JSON enthalten das Flag <code>energy_mode</code>.</li>
     <li>MQTT Gateway v2 verarbeitet nur exakt gelistete Topics. Das Plugin trägt sie beim Start und nach jedem Speichern selbst in die Gateway-Subscriptions ein (kein Wildcard nötig).</li>
     <li>Energie wird vom Plugin aus der Leistung aufsummiert und bleibt über Neustarts erhalten.</li>
@@ -550,7 +550,7 @@ LBWeb::lbheader("Local Tuya", "", "");
     $names = array();
     foreach ($ltcfg["devices"] as $d) $names[] = $d["name"];
     if (!count($names)) $names = array("Steckdose1");
-    $ctl = "/admin/plugins/localtuya/control.php";
+    $ctl = "/admin/plugins/" . LBPPLUGINDIR . "/control.php";
     function lt_code($text, $h) {
         echo '<div style="position:relative"><pre>' . $h($text) . '</pre>'
            . '<button type="button" class="btn sec" data-role="none" style="position:absolute;top:6px;right:6px;padding:3px 10px;font-size:12px" onclick="ltCopy(this)">Kopieren</button></div>';

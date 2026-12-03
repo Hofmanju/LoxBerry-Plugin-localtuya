@@ -4,7 +4,8 @@
 # Ein zweiter Start schadet nicht: der Dienst laeuft dank Sperrdatei immer nur einmal.
 LBHOME=REPLACELBHOMEDIR
 case "$LBHOME" in REPLACE*) LBHOME="${LBHOMEDIR:-$(cd "$(dirname "$(readlink -f "$0")")/../../.." && pwd)}";; esac
-PLUGIN=localtuya
+PLUGIN=REPLACELBPPLUGINDIR
+case "$PLUGIN" in REPLACE*) PLUGIN=localtuya;; esac
 PY=$LBHOME/bin/plugins/$PLUGIN/localtuya.py
 DATA=$LBHOME/data/plugins/$PLUGIN
 LOG=$LBHOME/log/plugins/$PLUGIN
